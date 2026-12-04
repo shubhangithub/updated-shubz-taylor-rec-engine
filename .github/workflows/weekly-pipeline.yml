@@ -99,6 +99,10 @@ jobs:
         working-directory: backend
         run: python -m app.compute_insights
 
+      - name: Validate refreshed data and recommendation engines
+        working-directory: backend
+        run: python -m unittest discover -s tests -v
+
       - name: Report source availability
         if: always()
         env:
@@ -123,6 +127,10 @@ jobs:
 
       # ====== PIPELINE STEP 6: Commit and push ======
       - name: 📦 Commit updated data
+        env:
+          EXPAND_OUTCOME: ${{ steps.expand.outcome }}
+          TRENDING_OUTCOME: ${{ steps.trending.outcome }}
+          SYNC_OUTCOME: ${{ steps.sync.outcome }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -143,8 +151,9 @@ jobs:
           Automated pipeline run:
           - Cross-artist corpus: ${SONG_COUNT} songs from ${ARTIST_COUNT} artists
           - BERT embeddings re-computed
-          - Whisper timings updated
-          - Trending snapshot captured
+          - Artist expansion: ${EXPAND_OUTCOME}
+          - Whisper sync: ${SYNC_OUTCOME}
+          - Trending snapshot: ${TRENDING_OUTCOME}
           - Insights refreshed"
 
             # Preserve application commits pushed while the long ML job ran.

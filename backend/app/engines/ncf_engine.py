@@ -29,7 +29,7 @@ def recommend(song_names: List[str], limit: int = 10, **kwargs) -> List[Dict]:
     if not seed_indices: return []
 
     seed = np.mean(_embeddings[seed_indices], axis=0, keepdims=True)
-    sims = (_embeddings @ seed.T).flatten()
+    sims = np.einsum('ij,j->i', _embeddings, seed[0])
     mn, mx = sims.min(), sims.max()
     if mx > mn: sims = (sims - mn) / (mx - mn)
 

@@ -8,9 +8,15 @@ LRCLIB needs no key. Spotify/Genius credentials are optional.
 """
 import json
 import os
+import random
 import time
-import sys
 import logging
+from tempfile import TemporaryDirectory
+
+import requests
+
+from app.editorial import EDITORIAL_BRIDGES, ERA_ARTISTS
+from app.lyrics_sources import normalize
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -39,7 +45,6 @@ def get_related_artists_spotify(seed_artists: list, existing_artists: set) -> li
 
         candidates = set()
         # Sample a few existing artists and find their related artists
-        import random
         sample = random.sample(seed_artists, min(5, len(seed_artists)))
 
         for artist_name in sample:
@@ -55,6 +60,9 @@ def get_related_artists_spotify(seed_artists: list, existing_artists: set) -> li
                     if name.lower() not in existing_artists and ra.get("popularity", 0) > 30:
                         candidates.add(name)
             except Exception as e:
+                if getattr(e, "http_status", None) in (401, 403, 429):
+                    logger.warning("Spotify discovery unavailable (HTTP %s); using curated candidates", e.http_status)
+                    break
                 logger.warning(f"Spotify error for {artist_name}: {e}")
             time.sleep(0.3)
 
@@ -126,6 +134,54 @@ def scrape_lyrics(artist_name: str, max_songs: int = SONGS_PER_ARTIST) -> list:
     return []
 
 
+def artist_candidates(discovered, existing_artists):
+    fallback = [
+        "Conan Gray", "Maisie Peters", "Girl in Red", "Clairo",
+        "Phoebe Ryan", "Lennon Stella", "Maren Morris", "Noah Kahan",
+        "Reneé Rapp", "Chappell Roan", "Ethel Cain", "Soccer Mommy",
+        "Snail Mail", "Alvvays", "Men I Trust", "Weyes Blood",
+    ]
+    editorial = [b['artist'] for bridges in EDITORIAL_BRIDGES.values() for b in bridges]
+    editorial.extend(a['name'] for artists in ERA_ARTISTS.values() for a in artists)
+    seen = {normalize(a) for a in existing_artists} | {normalize('Taylor Swift')}
+    candidates = []
+    for source in (discovered, fallback, editorial):
+        pool = list(dict.fromkeys(source))
+        random.shuffle(pool)
+        for artist in pool:
+            key = normalize(artist)
+            if key and key not in seen:
+                seen.add(key)
+                candidates.append(artist)
+    return candidates
+
+
+def related_catalog_artists(seed_artists, excluded):
+    """Discover additional artists once the curated pool runs low."""
+    candidates = []
+    seen = set(excluded)
+    for seed in random.sample(seed_artists, min(3, len(seed_artists))):
+        search = requests.get("https://api.deezer.com/search/artist",
+                              params={"q": seed, "limit": 5}, timeout=10)
+        search.raise_for_status()
+        matches = search.json()["data"]
+        artist = next((item for item in matches if normalize(item["name"]) == normalize(seed)), None)
+        if not artist:
+            continue
+        related = requests.get(f"https://api.deezer.com/artist/{artist['id']}/related",
+                               params={"limit": 25}, timeout=10)
+        related.raise_for_status()
+        for item in related.json()["data"]:
+            name = item["name"]
+            key = normalize(name)
+            if key and key not in seen:
+                candidates.append(name)
+                seen.add(key)
+        if candidates:
+            break
+    return candidates
+
+
 def main():
     # Load existing data
     if os.path.exists(LYRICS_PATH):
@@ -140,36 +196,27 @@ def main():
     logger.info(f"Current corpus: {len(existing)} songs from {len(existing_artists)} artists")
 
     # Find new artists via Spotify
-    candidates = get_related_artists_spotify(existing_artist_list, existing_artists)
-
+    discovered = get_related_artists_spotify(existing_artist_list, existing_artists)
+    candidates = artist_candidates(discovered, existing_artists)
+    if len(candidates) < MAX_NEW_ARTISTS:
+        excluded = {normalize(a) for a in [*existing_artists, *candidates, "Taylor Swift"]}
+        try:
+            candidates.extend(related_catalog_artists(existing_artist_list or ["Taylor Swift"], excluded))
+        except (requests.RequestException, ValueError, KeyError) as exc:
+            logger.warning("Deezer discovery failed (%s)", type(exc).__name__)
+            if not candidates:
+                raise SystemExit(1) from exc
     if not candidates:
-        # Fallback: hardcoded list of artists that are commonly related to Taylor
-        fallback = [
-            "Conan Gray", "Maisie Peters", "Girl in Red", "Clairo",
-            "Phoebe Ryan", "Lennon Stella", "Maren Morris", "Noah Kahan",
-            "Reneé Rapp", "Chappell Roan", "Ethel Cain", "Soccer Mommy",
-            "Snail Mail", "Alvvays", "Men I Trust", "Weyes Blood",
-        ]
-        candidates = [a for a in fallback if a.lower() not in existing_artists]
-
-    # Pick up to MAX_NEW_ARTISTS
-    import random
-    random.shuffle(candidates)
-    new_artists = candidates[:MAX_NEW_ARTISTS]
-
-    if not new_artists:
-        logger.info("No new artists to add — corpus is comprehensive")
+        logger.info("All discovered and curated artists are already in the corpus")
         return
 
-    logger.info(f"Scraping {len(new_artists)} new artists: {new_artists}")
-
     total_added = 0
-    for artist_name in new_artists:
+    artists_added = 0
+    known = {(normalize(s['name']), normalize(s['artist'])) for s in existing}
+    for artist_name in candidates[:MAX_NEW_ARTISTS * 3]:
         logger.info(f"  Scraping {artist_name}...")
         songs = scrape_lyrics(artist_name)
         if songs:
-            from app.lyrics_sources import normalize
-            known = {(normalize(s.get('name', '')), normalize(s.get('artist', ''))) for s in existing}
             fresh = []
             for song in songs:
                 key = (normalize(song['name']), normalize(song['artist']))
@@ -178,9 +225,13 @@ def main():
                     known.add(key)
             existing.extend(fresh)
             total_added += len(fresh)
-            logger.info(f"    Added {len(songs)} songs")
+            if fresh:
+                artists_added += 1
+            logger.info(f"    Added {len(fresh)} songs")
         else:
             logger.info(f"    No songs found")
+        if artists_added >= MAX_NEW_ARTISTS:
+            break
         time.sleep(1)
 
     if total_added == 0:
@@ -189,11 +240,14 @@ def main():
 
     # Save
     os.makedirs(ML_DATA, exist_ok=True)
-    with open(LYRICS_PATH, "w") as f:
-        json.dump(existing, f, ensure_ascii=False)
+    with TemporaryDirectory(dir=os.path.dirname(LYRICS_PATH)) as staging:
+        staged = os.path.join(staging, "lyrics.json")
+        with open(staged, "w") as f:
+            json.dump(existing, f, ensure_ascii=False)
+        os.replace(staged, LYRICS_PATH)
 
     new_total_artists = len({s.get("artist", "").lower() for s in existing})
-    logger.info(f"\nDone! Added {total_added} songs from {len(new_artists)} artists")
+    logger.info(f"\nDone! Added {total_added} songs from {artists_added} artists")
     logger.info(f"Corpus now: {len(existing)} songs from {new_total_artists} artists")
 
 

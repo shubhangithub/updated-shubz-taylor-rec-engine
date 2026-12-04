@@ -35,6 +35,9 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(ENGINES), 6)
         for key in ENGINES:
             with self.subTest(engine=key):
+                with np.errstate(divide='raise', over='raise', invalid='raise'):
+                    from app.rec_engines import run_engine
+                    self.assertEqual(len(run_engine(key, song_names=['cardigan'], song_ids=[], limit=12)), 12)
                 response = self.client.post('/api/engine/' + key, json=seeds)
                 self.assertEqual(response.status_code, 200)
                 recs = response.json()['recommendations']
@@ -92,6 +95,18 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(len(data), len(entries))
                 self.assertTrue(np.isfinite(data).all())
                 self.assertTrue((np.linalg.norm(data, axis=1) > 0).all())
+
+    def test_published_data_matches_sources_and_engines(self):
+        root = Path(__file__).resolve().parents[1]
+        taylor = json.loads((root / 'app/taylor_complete.json').read_text())
+        cross = json.loads((root / 'ml_data/cross_artist_lyrics.json').read_text())
+        expected = [{'name': s['name'], 'artist': 'Taylor Swift'} for s in taylor if len(s.get('lyrics') or '') > 50]
+        expected.extend({'name': s['name'], 'artist': s['artist']} for s in cross if len(s.get('lyrics') or '') > 50)
+        self.assertEqual(json.loads((root / 'ml_data/lyrics_index.json').read_text()), expected)
+        insights = self.client.get('/api/insights').json()['engine_consensus']
+        self.assertEqual({e['key'] for e in insights['engines']}, set(ENGINES))
+        self.assertGreaterEqual(insights['total_songs_covered'],
+                                len({(s['artist'].casefold(), s['name'].casefold()) for s in expected}))
 
 
 class RecommendationTests(unittest.TestCase):
@@ -171,6 +186,24 @@ class LyricsSourceTests(unittest.TestCase):
             self.assertEqual(get_artist_lyrics('Two'), [])
         self.assertEqual(request.call_count, 1)
 
+    def test_collaboration_only_page_uses_exact_catalog_tracks(self):
+        from app.lyrics_sources import get_artist_lyrics
+        broad = Mock(status_code=200)
+        broad.json.return_value = [{'artistName': 'Group, Lennon Stella', 'trackName': 'Collaboration'}]
+        catalog = Mock(status_code=200)
+        catalog.json.return_value = {'results': [
+            {'artistName': 'Lennon Stella', 'trackName': 'Bad'},
+            {'artistName': 'Lennon Stella', 'trackName': 'Bad'},
+            {'artistName': 'Someone Else', 'trackName': 'Other'}]}
+        precise = Mock(status_code=200)
+        precise.json.return_value = [
+            {'id': 1, 'artistName': 'Lennon Stella', 'trackName': 'Bad Remix', 'plainLyrics': 'word ' * 20},
+            {'id': 2, 'artistName': 'Lennon Stella', 'trackName': 'Bad', 'plainLyrics': 'word ' * 20}]
+        with patch('requests.get', side_effect=[broad, catalog, precise]) as request:
+            songs = get_artist_lyrics('Lennon Stella')
+        self.assertEqual([(s['artist'], s['name']) for s in songs], [('Lennon Stella', 'Bad')])
+        self.assertEqual(request.call_args.kwargs['params'], {'artist_name': 'Lennon Stella', 'track_name': 'Bad'})
+
     def test_lrclib_works_without_genius(self):
         from ml.pipeline_expand_artists import scrape_lyrics
         songs = [{'name': 'Song', 'artist': 'Artist', 'lyrics': 'text'}]
@@ -181,6 +214,16 @@ class LyricsSourceTests(unittest.TestCase):
 
 
 class PipelineTests(unittest.TestCase):
+    def test_catalog_discovery_extends_exhausted_artist_pool(self):
+        from ml.pipeline_expand_artists import related_catalog_artists
+        search = Mock()
+        search.json.return_value = {'data': [{'name': 'Seed Tribute', 'id': 1}, {'name': 'Seed', 'id': 2}]}
+        related = Mock()
+        related.json.return_value = {'data': [{'name': 'Existing'}, {'name': 'New'}, {'name': 'NEW'}]}
+        with patch('requests.get', side_effect=[search, related]) as request:
+            self.assertEqual(related_catalog_artists(['Seed'], {'existing'}), ['New'])
+        self.assertEqual(request.call_args.args[0], 'https://api.deezer.com/artist/2/related')
+
     def test_manual_discovery_rerun_replaces_same_day(self):
         import tempfile
         from ml import pipeline_trending as pipeline
@@ -194,6 +237,23 @@ class PipelineTests(unittest.TestCase):
             history = json.loads(path.read_text())
             self.assertEqual(len(history['snapshots']), 1)
             self.assertEqual(history['metadata']['total_snapshots'], 1)
+
+    def test_snapshot_number_continues_after_history_rolls_over(self):
+        import tempfile
+        from datetime import date, timedelta
+        from ml import pipeline_trending as pipeline
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'trending.json'
+            snapshots = [{'date': str(date(2025, 1, 1) + timedelta(weeks=i)), 'songs': []} for i in range(52)]
+            path.write_text(json.dumps({'snapshots': snapshots, 'metadata': {
+                'first_run': snapshots[0]['date'], 'total_snapshots': 60}}))
+            with patch.object(pipeline, 'TRENDING_PATH', str(path)), \
+                 patch.object(pipeline, 'fetch_itunes_trending', return_value=[{'name': 'cardigan'}]):
+                pipeline.main()
+                pipeline.main()
+            history = json.loads(path.read_text())
+            self.assertEqual(len(history['snapshots']), 52)
+            self.assertEqual(history['metadata']['total_snapshots'], 61)
 
     def test_unavailable_lyrics_preserve_corpus_and_report_failure(self):
         import tempfile

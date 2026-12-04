@@ -33,7 +33,7 @@ def recommend(song_names: List[str], limit: int = 10, **kwargs) -> List[Dict]:
     norms[norms == 0] = 1
     normalized = _embeddings / norms
     seed_norm = seed / max(np.linalg.norm(seed), 1e-8)
-    sims = (normalized @ seed_norm.T).flatten()
+    sims = np.einsum('ij,j->i', normalized, seed_norm[0])
 
     # Collect top Taylor AND top cross-artist separately
     taylor_results = []

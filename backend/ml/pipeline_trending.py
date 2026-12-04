@@ -84,6 +84,8 @@ def main():
     }
 
     # A manual rerun replaces today's snapshot instead of inventing another week.
+    previous_count = max(history["metadata"].get("total_snapshots", 0), len(history["snapshots"]))
+    new_date = all(s.get("date") != now for s in history["snapshots"])
     history['snapshots'] = [s for s in history['snapshots'] if s.get('date') != now]
 
     # Compute changes from last snapshot
@@ -106,7 +108,7 @@ def main():
     history["snapshots"].append(snapshot)
     if not history["metadata"]["first_run"]:
         history["metadata"]["first_run"] = now
-    history["metadata"]["total_snapshots"] = len(history["snapshots"])
+    history["metadata"]["total_snapshots"] = previous_count + int(new_date)
     history["metadata"]["last_run"] = now
 
     # Keep last 52 snapshots (1 year of weekly data)

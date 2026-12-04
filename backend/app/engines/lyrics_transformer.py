@@ -58,7 +58,7 @@ def recommend(song_names: List[str], limit: int = 10, **kwargs) -> List[Dict]:
     normalized = _embeddings / norms
     seed_norm = seed_emb / max(np.linalg.norm(seed_emb), 1e-8)
 
-    sims = (normalized @ seed_norm.T).flatten()
+    sims = np.einsum('ij,j->i', normalized, seed_norm[0])
 
     # Rank, excluding seeds. Prioritize cross-artist results if available.
     ranked = np.argsort(-sims)

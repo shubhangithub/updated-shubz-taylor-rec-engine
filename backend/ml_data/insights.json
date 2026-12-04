@@ -253,12 +253,12 @@
         "expected_bias": "Songs that similar patterns of features + editorial bridges suggest"
       },
       {
-        "name": "Knowledge Graph",
-        "key": "knowledge_graph",
+        "name": "Hybrid Ensemble",
+        "key": "ensemble",
         "dim": 0,
-        "signal": "explicit reasoning",
-        "paper": "Burke (2000)",
-        "expected_bias": "Cross-artist editorial connections — human-curated bridges"
+        "signal": "weighted rankings",
+        "paper": "Burke (2002)",
+        "expected_bias": "Songs ranked highly by multiple engines"
       },
       {
         "name": "Contrastive SSL",
@@ -270,10 +270,10 @@
       }
     ],
     "total_embedding_dimensions": 576,
-    "total_songs_covered": 801,
-    "cross_artist_songs": 460,
-    "finding": "The 6 engines span 576 embedding dimensions across 801 songs. The Knowledge Graph is the only engine that can recommend cross-artist songs via explicit reasoning chains, while Transformer Lyrics finds semantic matches across 47 artists. The diversity of approaches ensures that consensus recommendations (songs found by 4+ engines) are robust, while single-engine discoveries represent serendipitous finds.",
-    "methodology": "Each engine independently ranks all songs by similarity to a seed. Consensus is measured by counting how many engines include a given song in their top-10. High consensus = reliable match. Low consensus but high individual score = serendipitous discovery."
+    "total_songs_covered": 1001,
+    "cross_artist_songs": 646,
+    "finding": "The five embedding engines cover 1001 distinct song and artist pairs across 67 artists. The Hybrid Ensemble combines their rankings and boosts songs recommended by at least three engines.",
+    "methodology": "Coverage counts each title and artist pair once across the five indexes. Each engine ranks its own catalog for the selected seed songs."
   },
   "songwriting_density": {
     "title": "The Evolution of Songwriting Density: Lyrics Across 19 Years",

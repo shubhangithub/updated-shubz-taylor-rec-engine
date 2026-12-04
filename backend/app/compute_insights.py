@@ -158,24 +158,33 @@ def insight_3_engine_consensus(era_songs):
          "paper": "Grover & Leskovec (2016)", "expected_bias": "Songs connected through shared audio features + era membership"},
         {"name": "Neural Collaborative", "key": "ncf", "dim": 48, "signal": "multi-modal interaction",
          "paper": "He et al. (2017)", "expected_bias": "Songs that similar patterns of features + editorial bridges suggest"},
-        {"name": "Knowledge Graph", "key": "knowledge_graph", "dim": 0, "signal": "explicit reasoning",
-         "paper": "Burke (2000)", "expected_bias": "Cross-artist editorial connections — human-curated bridges"},
+        {"name": "Hybrid Ensemble", "key": "ensemble", "dim": 0, "signal": "weighted rankings",
+         "paper": "Burke (2002)", "expected_bias": "Songs ranked highly by multiple engines"},
         {"name": "Contrastive SSL", "key": "contrastive", "dim": 64, "signal": "augmentation-invariant meaning",
          "paper": "Spijkervet & Burgoyne (2021)", "expected_bias": "Core meaning that survives paraphrasing — robust similarity"},
     ]
 
     # Compute total embedding dimensions
     total_dims = sum(e["dim"] for e in engines)
+    recordings = set()
+    for index in ("lyrics", "vae", "graph", "ncf", "contrastive"):
+        with open(os.path.join(ML_DIR, f"{index}_index.json")) as f:
+            for entry in json.load(f):
+                if isinstance(entry, str):
+                    entry = {"name": entry, "artist": "Taylor Swift"}
+                recordings.add((entry["name"].casefold(), entry["artist"].casefold()))
+    artist_count = len({artist for _, artist in recordings})
+    cross_artist_count = sum(artist != "taylor swift" for _, artist in recordings)
 
     return {
         "title": "When 6 Algorithms Disagree: A Multi-Engine Recommendation Analysis",
         "hypothesis": "Different ML architectures capture different aspects of musical similarity. Engines trained on lyrics vs. audio vs. graphs should produce divergent but complementary recommendations.",
         "engines": engines,
         "total_embedding_dimensions": total_dims,
-        "total_songs_covered": 801,
-        "cross_artist_songs": 460,
-        "finding": f"The 6 engines span {total_dims} embedding dimensions across 801 songs. The Knowledge Graph is the only engine that can recommend cross-artist songs via explicit reasoning chains, while Transformer Lyrics finds semantic matches across 47 artists. The diversity of approaches ensures that consensus recommendations (songs found by 4+ engines) are robust, while single-engine discoveries represent serendipitous finds.",
-        "methodology": "Each engine independently ranks all songs by similarity to a seed. Consensus is measured by counting how many engines include a given song in their top-10. High consensus = reliable match. Low consensus but high individual score = serendipitous discovery.",
+        "total_songs_covered": len(recordings),
+        "cross_artist_songs": cross_artist_count,
+        "finding": f"The five embedding engines cover {len(recordings)} distinct song and artist pairs across {artist_count} artists. The Hybrid Ensemble combines their rankings and boosts songs recommended by at least three engines.",
+        "methodology": "Coverage counts each title and artist pair once across the five indexes. Each engine ranks its own catalog for the selected seed songs.",
     }
 
 

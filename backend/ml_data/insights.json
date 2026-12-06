@@ -270,9 +270,9 @@
       }
     ],
     "total_embedding_dimensions": 576,
-    "total_songs_covered": 1001,
-    "cross_artist_songs": 646,
-    "finding": "The five embedding engines cover 1001 distinct song and artist pairs across 67 artists. The Hybrid Ensemble combines their rankings and boosts songs recommended by at least three engines.",
+    "total_songs_covered": 1047,
+    "cross_artist_songs": 692,
+    "finding": "The five embedding engines cover 1047 distinct song and artist pairs across 72 artists. The Hybrid Ensemble combines their rankings and boosts songs recommended by at least three engines.",
     "methodology": "Coverage counts each title and artist pair once across the five indexes. Each engine ranks its own catalog for the selected seed songs."
   },
   "songwriting_density": {
